@@ -8,6 +8,8 @@ Ask your LLM to detect a key, analyze a chord progression, generate a
 cadence, harmonize a melody, write first-species counterpoint, or parse
 a MIDI/MusicXML file — and get back structured, theory-accurate answers.
 
+Runs on **Linux, macOS, and Windows**. Requires Python 3.10+.
+
 ## Tools
 
 | Tool | What it does |
@@ -22,11 +24,24 @@ a MIDI/MusicXML file — and get back structured, theory-accurate answers.
 
 ## Install
 
+Clone the repo, then set up a virtual environment:
+
+### Linux / macOS
 ```bash
 git clone https://github.com/SimonsonM/music21-mcp.git
 cd music21-mcp
-python -m venv venv && source venv/bin/activate
-pip install music21 fastmcp
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Windows (PowerShell)
+```powershell
+git clone https://github.com/SimonsonM/music21-mcp.git
+cd music21-mcp
+python -m venv venv
+venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 ```
 
 ## Run
@@ -35,17 +50,42 @@ pip install music21 fastmcp
 python server.py
 ```
 
+The server communicates over stdio — it waits for an MCP client to
+connect. Normal usage is via the Claude Desktop config below, not
+running it by hand.
+
 ## Connect from Claude Desktop
 
-Add to `~/.config/Claude/claude_desktop_config.json` (Linux) or
-`~/Library/Application Support/Claude/claude_desktop_config.json` (macOS):
+Edit your Claude Desktop config file. The location depends on your OS:
 
+| OS | Config path |
+|---|---|
+| Linux | `~/.config/Claude/claude_desktop_config.json` |
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+
+Add a `music21` entry under `mcpServers`, pointing at the Python
+executable inside your venv and the full path to `server.py`:
+
+### Linux / macOS
 ```json
 {
   "mcpServers": {
     "music21": {
       "command": "/absolute/path/to/music21-mcp/venv/bin/python",
       "args": ["/absolute/path/to/music21-mcp/server.py"]
+    }
+  }
+}
+```
+
+### Windows
+```json
+{
+  "mcpServers": {
+    "music21": {
+      "command": "C:\\absolute\\path\\to\\music21-mcp\\venv\\Scripts\\python.exe",
+      "args": ["C:\\absolute\\path\\to\\music21-mcp\\server.py"]
     }
   }
 }
@@ -69,11 +109,11 @@ analyze_chord_progression(["C","Am","F","G"], "C major")
 
 ## License
 
-MIT. music21 is BSD-licensed by MIT.
+MIT. music21 itself is BSD-licensed by MIT.
 
 ## Author
 
 [Mike Simonson](https://linkedin.com/in/simonsonmba) — built as part of
 a larger agentic infrastructure stack exploring what happens when you
-give an LLM real access to domain-specific tools instead of making it
-fake domain expertise from pretraining.
+give an LLM real access to domain-specific tools instead of asking it
+to fake domain expertise from pretraining.

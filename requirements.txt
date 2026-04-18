@@ -1,0 +1,2 @@
+music21>=9.0
+fastmcp>=3.0
