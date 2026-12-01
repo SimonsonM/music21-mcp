@@ -5,8 +5,9 @@ A Model Context Protocol server that gives MCP-compatible LLM clients
 capabilities via [music21](https://web.mit.edu/music21/).
 
 Ask your LLM to detect a key, analyze a chord progression, generate a
-cadence, harmonize a melody, write first-species counterpoint, or parse
-a MIDI/MusicXML file — and get back structured, theory-accurate answers.
+cadence, harmonize a melody, write first-species counterpoint, parse
+a MIDI/MusicXML file, pull a Bach chorale from the built-in library, or
+engrave sheet music as SVG — and get back structured, theory-accurate answers.
 
 Runs on **Linux, macOS, and Windows**. Requires Python 3.10+.
 
@@ -21,6 +22,9 @@ Runs on **Linux, macOS, and Windows**. Requires Python 3.10+.
 | `generate_counterpoint` | First-species counterpoint against a cantus firmus, Fux rules |
 | `analyze_score_file` | Parse a MIDI or MusicXML file and extract key, tempo, time signature, parts |
 | `score_to_midi` | Render a note sequence to a playable MIDI file |
+| `search_corpus` | Search music21's built-in score library (Bach chorales, Palestrina, Beethoven, Mozart, folk songs) |
+| `analyze_corpus_work` | Load a built-in score and analyze key, meter, tempo, parts and length |
+| `render_notation` | Engrave notes, a file, or a built-in score as SVG sheet music (verovio), optionally a measure range |
 
 ## Install
 
@@ -54,9 +58,15 @@ The server communicates over stdio — it waits for an MCP client to
 connect. Normal usage is via the Claude Desktop config below, not
 running it by hand.
 
+## Example prompts
+
+- "Find Bach's chorale BWV 66.6, tell me its key, and render the first four measures as sheet music."
+- "Analyze Dm7 - G7 - Cmaj7 - Am7 in C major and name the cadence."
+- "Write a first-species counterpoint over D F E D G F A G F E D in D minor and engrave both lines."
+
 ## File access
 
-`analyze_score_file` and `score_to_midi` only read and write inside one folder,
+`analyze_score_file`, `score_to_midi` and `render_notation` only read and write inside one folder,
 so an assistant can't be talked into touching anything else on your machine.
 It defaults to `~/Music/music21-mcp` (created on first use); relative paths resolve there.
 Set `MUSIC21_MCP_ROOT` to use a different folder.

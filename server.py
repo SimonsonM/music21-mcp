@@ -15,7 +15,7 @@ Author: SimonsonM  |  License: MIT
 """
 from fastmcp import FastMCP
 from music21 import (
-    converter, key, roman, stream, note, meter,
+    converter, corpus, key, roman, stream, note, meter,
     harmony, interval, tempo
 )
 import os
@@ -48,15 +48,15 @@ _EXTS = {".mid", ".midi", ".xml", ".musicxml", ".mxl", ".abc", ".krn"}
 _MAX_BYTES = 20 * 1024 * 1024
 
 
-def _safe_path(path_str: str) -> Path:
+def _safe_path(path_str: str, exts: set[str] = _EXTS) -> Path:
     _ROOT.mkdir(parents=True, exist_ok=True)
     root = _ROOT.resolve()
     p = Path(path_str).expanduser()
     p = (p if p.is_absolute() else root / p).resolve()
     if p != root and root not in p.parents:
         raise ValueError(f"Path must be inside {root} (set MUSIC21_MCP_ROOT to change it)")
-    if p.suffix.lower() not in _EXTS:
-        raise ValueError(f"Unsupported file type {p.suffix!r}; use one of {sorted(_EXTS)}")
+    if p.suffix.lower() not in exts:
+        raise ValueError(f"Unsupported file type {p.suffix!r}; use one of {sorted(exts)}")
     return p
 
 
@@ -282,13 +282,16 @@ def analyze_score_file(file_path: str) -> dict:
     except Exception as e:
         return {"error": f"Failed to parse: {e}"}
 
+    return {"file": str(path), **_summarize(s)}
+
+
+def _summarize(s) -> dict:
     k = s.analyze('key')
     ts = s.getTimeSignatures()
-    tempos = [t.number for t in s.flatten().getElementsByClass(tempo.MetronomeMark)]
+    tempos = [t.number for t in s.flatten().getElementsByClass(tempo.MetronomeMark) if t.number]
     parts = [p.partName or f"Part {i}" for i, p in enumerate(s.parts)] if s.parts else ["single"]
 
     return {
-        "file": str(path),
         "key": str(k),
         "key_confidence": float(k.correlationCoefficient),
         "time_signature": ts[0].ratioString if ts else "unknown",
@@ -330,6 +333,130 @@ def score_to_midi(notes: list[str], output_path: str,
         "tempo_bpm": tempo_bpm,
         "time_signature": time_sig,
     }
+
+
+# ─── Corpus tools (music21's bundled scores: Bach chorales, Palestrina, Beethoven, folk songs, ...) ──
+
+def _corpus_work(work: str) -> str:
+    w = (work or "").strip().replace("\\", "/")
+    if not w or w.startswith("/") or ".." in w.split("/") or re.match(r"^[A-Za-z]:", w):
+        raise ValueError("Use a corpus id from search_corpus, e.g. 'bach/bwv66.6'")
+    return w
+
+
+@mcp.tool()
+def search_corpus(query: str, field: str | None = None, limit: int = 20) -> dict:
+    """Search music21's built-in score library (Bach chorales, Palestrina masses, Beethoven quartets,
+    Mozart, Monteverdi, folk songs and more).
+
+    Args:
+        query: e.g. "bach", "chorale", "palestrina", "bwv66"
+        field: optional metadata field to search: "composer", "title", "keySignature", "timeSignature"
+        limit: maximum results (1-100)
+    Returns:
+        dict with total matches and up to `limit` works; pass a result's "work" id to the other corpus tools.
+    """
+    limit = max(1, min(int(limit), 100))
+    results = corpus.search(query, field) if field else corpus.search(query)
+    works = []
+    for entry in list(results)[:limit]:
+        md = entry.metadata
+        work = str(entry.sourcePath)
+        for suffix in (".mxl", ".musicxml", ".xml", ".krn", ".abc", ".mid", ".midi", ".md"):
+            if work.endswith(suffix):
+                work = work[: -len(suffix)]
+                break
+        works.append({
+            "work": work,
+            "number": entry.number,   # set for collections that hold many tunes in one file
+            "title": re.sub(r"\.(mxl|musicxml|xml|krn|abc|midi?)$", "", (md.title or md.movementName or "") if md else "") or Path(work).name,
+            "composer": (md.composer if md else None) or "unknown",
+        })
+    return {"query": query, "field": field, "total": len(results), "works": works}
+
+
+@mcp.tool()
+def analyze_corpus_work(work: str, number: int | None = None) -> dict:
+    """Load a score from music21's built-in library and analyze it (key, time signature, tempo, parts, measures).
+
+    Args:
+        work: corpus id from search_corpus, e.g. "bach/bwv66.6" or "beethoven/opus18no1"
+        number: the "number" from search_corpus, for collections with many tunes in one file
+    """
+    try:
+        s = corpus.parse(_corpus_work(work), number=number)
+    except Exception as e:
+        return {"error": f"Could not load {work!r}: {e}"}
+    return {"work": work, **_summarize(s)}
+
+
+# ─── Notation rendering (verovio: MusicXML -> SVG sheet music) ──────────────
+
+def _to_musicxml(s) -> str:
+    from music21.musicxml.m21ToXml import GeneralObjectExporter
+    return GeneralObjectExporter(s).parse().decode("utf-8")
+
+
+@mcp.tool()
+def render_notation(output_path: str = "notation.svg", notes: list[str] | None = None,
+                    file_path: str | None = None, corpus_work: str | None = None,
+                    corpus_number: int | None = None, measures: str | None = None, page: int = 1, scale: int = 40,
+                    include_svg: bool = False) -> dict:
+    """Engrave sheet music as an SVG image (verovio). Give exactly one source: `notes`, `file_path` or `corpus_work`.
+
+    Args:
+        output_path: .svg path inside the music root; relative paths resolve there
+        notes: note names as quarter notes, e.g. ["C4","E4","G4","C5"]
+        file_path: a MIDI/MusicXML/ABC file inside the music root
+        corpus_work: a corpus id from search_corpus, e.g. "bach/bwv66.6"
+        corpus_number: the "number" from search_corpus, for multi-tune collections
+        measures: optional range such as "1-8"
+        page: which page to render (1-based); the result reports the page count
+        scale: engraving size in percent (10-100)
+        include_svg: also return the SVG markup in the result (can be large)
+    Returns:
+        dict with the saved SVG path, page, total pages and the SVG size.
+    """
+    if sum(x is not None for x in (notes, file_path, corpus_work)) != 1:
+        return {"error": "Give exactly one of notes, file_path or corpus_work"}
+    try:
+        out = _safe_path(output_path, {".svg"})
+        if notes is not None:
+            s = stream.Stream([note.Note(n, quarterLength=1.0) for n in notes])
+        elif file_path is not None:
+            src = _safe_path(file_path)
+            if not src.is_file():
+                return {"error": f"File not found: {src}"}
+            if src.stat().st_size > _MAX_BYTES:
+                return {"error": "File is larger than 20 MB"}
+            s = converter.parse(str(src))
+        else:
+            s = corpus.parse(_corpus_work(corpus_work), number=corpus_number)
+        if measures:
+            m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d+))?\s*", measures)
+            if not m:
+                return {"error": "measures must look like '1-8' or '4'"}
+            first = int(m.group(1)); last = int(m.group(2) or first)
+            s = s.measures(first, last)
+        import verovio
+        tk = verovio.toolkit()
+        tk.setOptions({"scale": max(10, min(int(scale), 100)), "adjustPageHeight": True,
+                       "pageWidth": 2100, "footer": "none", "header": "none"})
+        if not tk.loadData(_to_musicxml(s)):
+            return {"error": "verovio could not read the score"}
+        pages = tk.getPageCount()
+        page = max(1, min(int(page), pages))
+        svg = tk.renderToSVG(page)
+    except ValueError as e:
+        return {"error": str(e)}
+    except Exception as e:
+        return {"error": f"Rendering failed: {e}"}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(svg, encoding="utf-8")
+    result = {"output_path": str(out), "page": page, "pages": pages, "svg_bytes": len(svg.encode())}
+    if include_svg:
+        result["svg"] = svg
+    return result
 
 
 # ─── Entry point ────────────────────────────────────────────────────────────
