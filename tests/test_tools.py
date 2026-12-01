@@ -1,6 +1,6 @@
 import pytest
 
-import server as S
+import music21_mcp.server as S
 
 
 def call(tool, *a, **k):

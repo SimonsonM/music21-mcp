@@ -9,7 +9,7 @@ cadence, harmonize a melody, write first-species counterpoint, parse
 a MIDI/MusicXML file, pull a Bach chorale from the built-in library, or
 engrave sheet music as SVG — and get back structured, theory-accurate answers.
 
-Runs on **Linux, macOS, and Windows**. Requires Python 3.10+.
+Runs on **Linux, macOS, and Windows**.
 
 ## Tools
 
@@ -26,43 +26,54 @@ Runs on **Linux, macOS, and Windows**. Requires Python 3.10+.
 | `analyze_corpus_work` | Load a built-in score and analyze key, meter, tempo, parts and length |
 | `render_notation` | Engrave notes, a file, or a built-in score as SVG sheet music (verovio), optionally a measure range |
 
-## Install
+## Install (one line)
 
-Clone the repo, then set up a virtual environment:
-
-### Linux / macOS
+**macOS / Linux** (Terminal):
 ```bash
-git clone https://github.com/SimonsonM/music21-mcp.git
-cd music21-mcp
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+curl -LsSf https://raw.githubusercontent.com/SimonsonM/music21-mcp/main/install.sh | sh
 ```
 
-### Windows (PowerShell)
+**Windows** (PowerShell):
 ```powershell
-git clone https://github.com/SimonsonM/music21-mcp.git
-cd music21-mcp
-python -m venv venv
-venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/SimonsonM/music21-mcp/main/install.ps1 | iex"
 ```
 
-## Run
+That installs everything (Python included, via [uv](https://docs.astral.sh/uv/)), adds a `music21-mcp` command,
+and connects it to Claude Desktop (and Claude Code, if you have it). Your existing Claude settings are backed up first.
+Quit and reopen Claude Desktop afterwards and the music tools appear.
+
+### Already have uv or pip?
 
 ```bash
-python server.py
+uv tool install git+https://github.com/SimonsonM/music21-mcp   # or: pip install git+https://github.com/SimonsonM/music21-mcp
+music21-mcp setup
 ```
 
-The server communicates over stdio — it waits for an MCP client to
-connect. Normal usage is via the Claude Desktop config below, not
-running it by hand.
+`music21-mcp setup --print` shows the config snippet instead of writing it; `--music-folder PATH` picks the folder the file tools use.
+
+### Manual config
+
+If you'd rather edit the config yourself, add this to `claude_desktop_config.json`
+(macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`):
+
+```json
+{ "mcpServers": { "music21": { "command": "music21-mcp" } } }
+```
+
+Claude Code: `claude mcp add music21 -- music21-mcp`
 
 ## Example prompts
 
 - "Find Bach's chorale BWV 66.6, tell me its key, and render the first four measures as sheet music."
 - "Analyze Dm7 - G7 - Cmaj7 - Am7 in C major and name the cadence."
-- "Write a first-species counterpoint over D F E D G F A G F E D in D minor and engrave both lines."
+- "Write a first-species counterpoint over D F E D G F A G F E D in D minor and show both lines as sheet music."
+
+## Development
+
+```bash
+git clone https://github.com/SimonsonM/music21-mcp.git && cd music21-mcp
+uv venv && uv pip install -e ".[dev]" && uv run pytest
+```
 
 ## File access
 
@@ -71,46 +82,6 @@ so an assistant can't be talked into touching anything else on your machine.
 It defaults to `~/Music/music21-mcp` (created on first use); relative paths resolve there.
 Set `MUSIC21_MCP_ROOT` to use a different folder.
 
-## Connect from Claude Desktop
-
-Edit your Claude Desktop config file. The location depends on your OS:
-
-| OS | Config path |
-|---|---|
-| Linux | `~/.config/Claude/claude_desktop_config.json` |
-| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
-| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
-
-Add a `music21` entry under `mcpServers`, pointing at the Python
-executable inside your venv and the full path to `server.py`:
-
-### Linux / macOS
-```json
-{
-  "mcpServers": {
-    "music21": {
-      "command": "/absolute/path/to/music21-mcp/venv/bin/python",
-      "args": ["/absolute/path/to/music21-mcp/server.py"]
-    }
-  }
-}
-```
-
-### Windows
-```json
-{
-  "mcpServers": {
-    "music21": {
-      "command": "C:\\absolute\\path\\to\\music21-mcp\\venv\\Scripts\\python.exe",
-      "args": ["C:\\absolute\\path\\to\\music21-mcp\\server.py"]
-    }
-  }
-}
-```
-
-Restart Claude Desktop. You should now be able to say:
-
-> Analyze the chord progression C-Am-F-G in C major.
 
 ## Example output
 
