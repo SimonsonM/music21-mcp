@@ -11,16 +11,53 @@ Tools:
   - generate_counterpoint   : First-species counterpoint above/below a cantus firmus
   - score_to_midi           : Render a list of notes to a MIDI file
 
-Author: Mike Simonson  |  License: MIT
+Author: SimonsonM  |  License: MIT
 """
 from fastmcp import FastMCP
 from music21 import (
-    converter, key, roman, stream, note, chord, meter,
-    harmony, analysis, interval, pitch, tempo
+    converter, key, roman, stream, note, meter,
+    harmony, interval, tempo
 )
-import tempfile, os, base64
+import os
+import re
+from pathlib import Path
 
 mcp = FastMCP("music21")
+
+_MODE_WORDS = {"major": "major", "maj": "major", "minor": "minor", "min": "minor", "m": "minor"}
+
+
+def parse_key(key_str: str) -> key.Key:
+    """Accept "C", "c", "C major", "a minor", "Bb", "F#m", "F# minor", "Eb Major"."""
+    text = (key_str or "").strip()
+    m = re.fullmatch(r"([A-Ga-g])\s*([#b\u266f\u266d-]*)\s*(major|maj|minor|min|m)?", text, re.I)
+    if not m:
+        raise ValueError(f"Unrecognized key: {key_str!r} (try 'C major' or 'a minor')")
+    tonic = m.group(1).upper() + m.group(2).replace("b", "-").replace("\u266d", "-").replace("\u266f", "#")
+    mode = _MODE_WORDS.get((m.group(3) or "").lower())
+    if mode is None:   # bare letter: lowercase means minor (music21 convention)
+        mode = "minor" if m.group(1).islower() else "major"
+    return key.Key(tonic, mode)
+
+
+_FUNCTION = {1: "tonic", 3: "tonic", 6: "tonic", 2: "predominant", 4: "predominant", 5: "dominant", 7: "dominant"}
+
+# File tools only touch files under this root (an LLM chooses the paths).
+_ROOT = Path(os.environ.get("MUSIC21_MCP_ROOT", Path.home() / "Music" / "music21-mcp")).expanduser()
+_EXTS = {".mid", ".midi", ".xml", ".musicxml", ".mxl", ".abc", ".krn"}
+_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _safe_path(path_str: str) -> Path:
+    _ROOT.mkdir(parents=True, exist_ok=True)
+    root = _ROOT.resolve()
+    p = Path(path_str).expanduser()
+    p = (p if p.is_absolute() else root / p).resolve()
+    if p != root and root not in p.parents:
+        raise ValueError(f"Path must be inside {root} (set MUSIC21_MCP_ROOT to change it)")
+    if p.suffix.lower() not in _EXTS:
+        raise ValueError(f"Unsupported file type {p.suffix!r}; use one of {sorted(_EXTS)}")
+    return p
 
 
 # ─── Analysis tools ─────────────────────────────────────────────────────────
@@ -58,17 +95,18 @@ def analyze_chord_progression(chord_symbols: list[str], key_str: str) -> dict:
     Returns:
         dict with roman numerals, functional labels, and cadence detection.
     """
-    k = key.Key(key_str)
+    k = parse_key(key_str)
     romans, functions = [], []
     for sym in chord_symbols:
         try:
             c = harmony.ChordSymbol(sym)
             rn = roman.romanNumeralFromChord(c, k)
-            romans.append(str(rn.figure))
-            functions.append(rn.functionalityString or "-")
-        except Exception as e:
+        except Exception:
             romans.append(f"?({sym})")
-            functions.append(str(e))
+            functions.append("unknown")
+            continue
+        romans.append(str(rn.figure))
+        functions.append(_FUNCTION.get(rn.scaleDegree, "chromatic"))
     # Detect cadence in final two chords
     cadence = None
     if len(romans) >= 2:
@@ -99,7 +137,7 @@ def generate_cadence(key_str: str, cadence_type: str = "authentic") -> dict:
     Returns:
         dict with chord symbols, roman numerals, and pitches.
     """
-    k = key.Key(key_str)
+    k = parse_key(key_str)
     progressions = {
         "authentic": ["V7", "I"],
         "plagal":    ["IV", "I"],
@@ -107,6 +145,8 @@ def generate_cadence(key_str: str, cadence_type: str = "authentic") -> dict:
         "half":      ["I",  "V"],
     }
     figs = progressions.get(cadence_type, ["V7","I"])
+    if k.mode == "minor":   # minor-key tonic, subdominant and submediant
+        figs = [{"I": "i", "IV": "iv", "vi": "VI"}.get(f, f) for f in figs]
     result = []
     for fig in figs:
         rn = roman.RomanNumeral(fig, k)
@@ -133,13 +173,13 @@ def generate_counterpoint(cantus_firmus: list[str], key_str: str,
     Returns:
         dict with the counterpoint line and interval labels.
     """
-    k = key.Key(key_str)
+    k = parse_key(key_str)
     cf = [note.Note(n) for n in cantus_firmus]
     consonances = [3, 5, 6, 8, 10, 12, 13, 15]  # semitone-agnostic diatonic intervals
     cp_line, intervals_used = [], []
     prev_interval = None
 
-    for i, cf_note in enumerate(cf):
+    for cf_note in cf:
         # Try each consonant interval, pick one that isn't parallel with previous
         chosen = None
         for iv in consonances:
@@ -182,8 +222,7 @@ def harmonize_melody(melody_notes: list[str], key_str: str) -> dict:
     Returns:
         dict with melody, suggested chord per note, and roman numerals.
     """
-    k = key.Key(key_str)
-    scale_degrees = {p.name: i+1 for i, p in enumerate(k.getScale().pitches[:7])}
+    k = parse_key(key_str)
 
     # Diatonic triads in the key
     triads = {}
@@ -226,14 +265,20 @@ def analyze_score_file(file_path: str) -> dict:
     """Parse a MIDI or MusicXML file and return a full theoretical analysis.
 
     Args:
-        file_path: Absolute path to a .mid, .midi, .xml, .musicxml, or .abc file
+        file_path: Path inside the music root (MUSIC21_MCP_ROOT, default ~/Music/music21-mcp); relative paths resolve there
     Returns:
         dict with key, time signature, tempo, instruments, and measure count.
     """
-    if not os.path.exists(file_path):
-        return {"error": f"File not found: {file_path}"}
     try:
-        s = converter.parse(file_path)
+        path = _safe_path(file_path)
+    except ValueError as e:
+        return {"error": str(e)}
+    if not path.is_file():
+        return {"error": f"File not found: {path}"}
+    if path.stat().st_size > _MAX_BYTES:
+        return {"error": "File is larger than 20 MB"}
+    try:
+        s = converter.parse(str(path))
     except Exception as e:
         return {"error": f"Failed to parse: {e}"}
 
@@ -243,10 +288,10 @@ def analyze_score_file(file_path: str) -> dict:
     parts = [p.partName or f"Part {i}" for i, p in enumerate(s.parts)] if s.parts else ["single"]
 
     return {
-        "file": file_path,
+        "file": str(path),
         "key": str(k),
         "key_confidence": float(k.correlationCoefficient),
-        "time_signature": str(ts[0]) if ts else "unknown",
+        "time_signature": ts[0].ratioString if ts else "unknown",
         "tempos_bpm": tempos or ["unspecified"],
         "parts": parts,
         "measures": len(s.parts[0].getElementsByClass(stream.Measure)) if s.parts else 0,
@@ -261,21 +306,26 @@ def score_to_midi(notes: list[str], output_path: str,
 
     Args:
         notes: List of note names (quarter notes assumed). e.g. ["C4","E4","G4","C5"]
-        output_path: Where to save the .mid file (absolute path)
+        output_path: .mid path inside the music root; relative paths resolve there
         tempo_bpm: Beats per minute
         time_sig: e.g. "4/4", "3/4", "6/8"
     Returns:
         dict with the output path and file size.
     """
+    try:
+        out = _safe_path(output_path)
+    except ValueError as e:
+        return {"error": str(e)}
+    out.parent.mkdir(parents=True, exist_ok=True)
     s = stream.Stream()
     s.append(tempo.MetronomeMark(number=tempo_bpm))
     s.append(meter.TimeSignature(time_sig))
     for n in notes:
         s.append(note.Note(n, quarterLength=1.0))
-    s.write('midi', fp=output_path)
+    s.write('midi', fp=str(out))
     return {
-        "output_path": output_path,
-        "size_bytes": os.path.getsize(output_path),
+        "output_path": str(out),
+        "size_bytes": out.stat().st_size,
         "note_count": len(notes),
         "tempo_bpm": tempo_bpm,
         "time_signature": time_sig,

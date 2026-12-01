@@ -54,6 +54,13 @@ The server communicates over stdio — it waits for an MCP client to
 connect. Normal usage is via the Claude Desktop config below, not
 running it by hand.
 
+## File access
+
+`analyze_score_file` and `score_to_midi` only read and write inside one folder,
+so an assistant can't be talked into touching anything else on your machine.
+It defaults to `~/Music/music21-mcp` (created on first use); relative paths resolve there.
+Set `MUSIC21_MCP_ROOT` to use a different folder.
+
 ## Connect from Claude Desktop
 
 Edit your Claude Desktop config file. The location depends on your OS:
@@ -113,7 +120,7 @@ MIT. music21 itself is BSD-licensed by MIT.
 
 ## Author
 
-[Mike Simonson](https://linkedin.com/in/simonsonmba) — built as part of
+[SimonsonM](https://github.com/SimonsonM) — built as part of
 a larger agentic infrastructure stack exploring what happens when you
 give an LLM real access to domain-specific tools instead of asking it
 to fake domain expertise from pretraining.
