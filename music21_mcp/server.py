@@ -24,20 +24,7 @@ from pathlib import Path
 
 mcp = FastMCP("music21")
 
-_MODE_WORDS = {"major": "major", "maj": "major", "minor": "minor", "min": "minor", "m": "minor"}
-
-
-def parse_key(key_str: str) -> key.Key:
-    """Accept "C", "c", "C major", "a minor", "Bb", "F#m", "F# minor", "Eb Major"."""
-    text = (key_str or "").strip()
-    m = re.fullmatch(r"([A-Ga-g])\s*([#b\u266f\u266d-]*)\s*(major|maj|minor|min|m)?", text, re.I)
-    if not m:
-        raise ValueError(f"Unrecognized key: {key_str!r} (try 'C major' or 'a minor')")
-    tonic = m.group(1).upper() + m.group(2).replace("b", "-").replace("\u266d", "-").replace("\u266f", "#")
-    mode = _MODE_WORDS.get((m.group(3) or "").lower())
-    if mode is None:   # bare letter: lowercase means minor (music21 convention)
-        mode = "minor" if m.group(1).islower() else "major"
-    return key.Key(tonic, mode)
+from .theory import parse_key
 
 
 _FUNCTION = {1: "tonic", 3: "tonic", 6: "tonic", 2: "predominant", 4: "predominant", 5: "dominant", 7: "dominant"}
@@ -173,40 +160,83 @@ def generate_counterpoint(cantus_firmus: list[str], key_str: str,
     Returns:
         dict with the counterpoint line and interval labels.
     """
-    k = parse_key(key_str)
-    cf = [note.Note(n) for n in cantus_firmus]
-    consonances = [3, 5, 6, 8, 10, 12, 13, 15]  # semitone-agnostic diatonic intervals
-    cp_line, intervals_used = [], []
-    prev_interval = None
+    if position not in ("above", "below") or len(cantus_firmus) < 2:
+        return {"error": "Give at least two notes and position 'above' or 'below'"}
+    try:
+        k = parse_key(key_str)
+        cf = [note.Note(n) for n in cantus_firmus]
+        direction = 1 if position == "above" else -1
+        scale_pitches = {p.name for p in k.getScale().pitches}
+        leading = k.tonic.transpose("-m2").name   # raised 7th, e.g. C# in D minor
+        natural7 = k.pitchFromDegree(7).name
+        choices = []
+        for index, c in enumerate(cf):
+            first = (1, 5, 8) if direction == 1 else (1, 8)   # below the cantus: start on unison/octave only (Fux)
+            allowed = first if index == 0 else (1, 8) if index == len(cf) - 1 else (1, 3, 5, 6, 8, 10, 12, 13, 15)
+            row = []
+            for generic in allowed:
+                candidate = c.transpose(interval.GenericInterval(direction * generic))
+                iv = interval.Interval(c, candidate)
+                penult = index == len(cf) - 2
+                name = candidate.name
+                if penult and k.mode == "minor" and name == natural7:
+                    candidate = candidate.transpose("A1")   # cadence uses the leading tone (Fux)
+                    iv = interval.Interval(c, candidate)
+                    name = candidate.name
+                if (name in scale_pitches or (penult and name == leading)) and iv.isConsonant():
+                    row.append((candidate, generic))
+            choices.append(row)
 
-    for cf_note in cf:
-        # Try each consonant interval, pick one that isn't parallel with previous
-        chosen = None
-        for iv in consonances:
-            direction = 1 if position == "above" else -1
-            candidate = cf_note.transpose(interval.GenericInterval(iv * direction))
-            # Keep pitches in key
-            scale_pitches = [p.name for p in k.getScale().pitches]
-            if candidate.name not in scale_pitches:
-                continue
-            # Avoid parallel perfect intervals
-            if prev_interval in (5, 8) and iv == prev_interval:
-                continue
-            chosen = (candidate, iv)
-            break
-        if chosen is None:
-            chosen = (cf_note.transpose(interval.GenericInterval(3 if position=="above" else -3)), 3)
-        cp_line.append(chosen[0].nameWithOctave)
-        intervals_used.append(chosen[1])
-        prev_interval = chosen[1]
+        from functools import lru_cache
+        @lru_cache(None)
+        def melodic_ok(a, b):
+            if a == b:
+                return True
+            mi = interval.Interval(note.Note(a), note.Note(b))
+            return mi.semitones != 0 and abs(mi.semitones) <= 12 and mi.specifier not in (
+                interval.Specifier.AUGMENTED, interval.Specifier.DIMINISHED) and mi.generic.undirected not in (7,)
 
-    return {
-        "cantus_firmus": cantus_firmus,
-        "counterpoint": cp_line,
-        "intervals": intervals_used,
-        "position": position,
-        "key": str(k),
-    }
+        def solve(index, previous_midi, previous_generic=0, run=0, previous_name="", before_name=""):
+            if index == len(cf):
+                return (0, ())
+            best = None
+            for candidate, generic in choices[index]:
+                if index:
+                    leap = candidate.pitch.midi - previous_midi
+                    if abs(leap) > 12 or (index == len(cf) - 1 and abs(leap) not in (1, 2)):
+                        continue
+                    cf_motion = cf[index].pitch.midi - cf[index - 1].pitch.midi
+                    similar = leap * cf_motion > 0
+                    perfect = ((generic - 1) % 7) + 1 in (1, 5)
+                    if similar and perfect:
+                        continue
+                    if leap == 0:
+                        continue   # no repeated notes in first species
+                    if not melodic_ok(previous_name, candidate.nameWithOctave):
+                        continue   # no augmented/diminished leaps, sevenths, or leaps past an octave
+                    cost = (6 if leap == 0 else 0 if abs(leap) <= 2 else 2 if abs(leap) <= 4 else 4 + abs(leap))
+                    cost += 2 if similar else 0
+                    cost += 3 if generic == previous_generic and run >= 2 else 0   # no more than three of the same interval
+                    cost += 4 if generic == 1 else 0                                   # unisons only at the ends
+                    cost += 3 if candidate.nameWithOctave == before_name else 0        # avoid see-sawing between two notes
+                else:
+                    cost = 0
+                same = generic == previous_generic
+                tail = solve(index + 1, candidate.pitch.midi, generic, run + 1 if same else 0,
+                             candidate.nameWithOctave, previous_name)
+                if tail is not None:
+                    trial = (cost + tail[0], ((candidate.nameWithOctave, generic),) + tail[1])
+                    if best is None or trial[0] < best[0]:
+                        best = trial
+            return best
+        solution = solve(0, -1)
+        if solution is None:
+            return {"error": "No first-species counterpoint satisfies these constraints"}
+        line = solution[1]
+        return {"cantus_firmus": cantus_firmus, "counterpoint": [x[0] for x in line],
+                "intervals": [x[1] for x in line], "position": position, "key": str(k)}
+    except Exception as e:
+        return {"error": str(e)}
 
 
 @mcp.tool()
@@ -398,10 +428,40 @@ def _to_musicxml(s) -> str:
 
 
 @mcp.tool()
+def export_notes(notes: list[str], output_path: str, fmt: str, concert_pitch: bool = False) -> dict:
+    """Export quarter-note pitches to MusicXML, MIDI or ABC inside the music root."""
+    suffixes = {"musicxml": {".xml", ".musicxml"}, "midi": {".mid", ".midi"}, "abc": {".abc"}}
+    if fmt not in suffixes:
+        return {"error": "fmt must be musicxml, midi or abc"}
+    try:
+        out = _safe_path(output_path, suffixes[fmt])
+        s = stream.Stream([note.Note(n, quarterLength=1) for n in notes])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if fmt == "abc":
+            # music21 has an ABC reader but no writer; encode a simple monophonic tune.
+            abc = 'X:1\nT:Exported notes\nM:4/4\nL:1/4\nK:C\n'
+            tokens = []
+            for name in notes:
+                pitch = note.Note(name).pitch
+                accidental = '^' if pitch.accidental and pitch.accidental.alter == 1 else '_' if pitch.accidental and pitch.accidental.alter == -1 else ''
+                letter = pitch.step.lower() if pitch.octave >= 5 else pitch.step
+                marks = "'" * (pitch.octave - 5) if pitch.octave >= 5 else ',' * (4 - pitch.octave)
+                tokens.append(accidental + letter + marks)
+            abc += ' '.join(tokens) + '\n'
+            out.write_text(abc)
+        else:
+            s.write(fmt, fp=str(out))
+        return {"output_path": str(out), "format": fmt, "note_count": len(notes)}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
 def render_notation(output_path: str = "notation.svg", notes: list[str] | None = None,
                     file_path: str | None = None, corpus_work: str | None = None,
                     corpus_number: int | None = None, measures: str | None = None, page: int = 1, scale: int = 40,
-                    include_svg: bool = False) -> dict:
+                    include_svg: bool = False, concert_pitch: bool = False,
+                    inline: bool = True):
     """Engrave sheet music as an SVG image (verovio). Give exactly one source: `notes`, `file_path` or `corpus_work`.
 
     Args:
@@ -414,6 +474,8 @@ def render_notation(output_path: str = "notation.svg", notes: list[str] | None =
         page: which page to render (1-based); the result reports the page count
         scale: engraving size in percent (10-100)
         include_svg: also return the SVG markup in the result (can be large)
+        concert_pitch: show concert pitch instead of written pitch for transposing instruments
+        inline: include a white-background PNG image in the MCP result
     Returns:
         dict with the saved SVG path, page, total pages and the SVG size.
     """
@@ -439,10 +501,13 @@ def render_notation(output_path: str = "notation.svg", notes: list[str] | None =
             first = int(m.group(1)); last = int(m.group(2) or first)
             s = s.measures(first, last)
         import verovio
-        tk = verovio.toolkit()
+        # Load verovio's fonts/resources explicitly: the default init is per-thread and the second call from
+        # another worker thread could fail with 'could not read the score' (found in review, Dec 2 2026).
+        tk = verovio.toolkit(False)
+        tk.setResourcePath(os.path.join(os.path.dirname(verovio.__file__), "data"))
         tk.setOptions({"scale": max(10, min(int(scale), 100)), "adjustPageHeight": True,
                        "pageWidth": 2100, "footer": "none", "header": "none"})
-        if not tk.loadData(_to_musicxml(s)):
+        if not tk.loadData(_to_musicxml(score_tools._written(s, concert_pitch))):
             return {"error": "verovio could not read the score"}
         pages = tk.getPageCount()
         page = max(1, min(int(page), pages))
@@ -456,10 +521,27 @@ def render_notation(output_path: str = "notation.svg", notes: list[str] | None =
     result = {"output_path": str(out), "page": page, "pages": pages, "svg_bytes": len(svg.encode())}
     if include_svg:
         result["svg"] = svg
-    return result
+    if not inline:
+        return result
+    try:
+        import resvg_py
+        from fastmcp.utilities.types import Image
+        return [result, Image(data=resvg_py.svg_to_bytes(svg_string=svg, background='white', width=1200), format='png')]
+    except ImportError:
+        return {**result, "error": "Inline PNG needs resvg_py; reinstall music21-mcp"}
 
 
 # ─── Entry point ────────────────────────────────────────────────────────────
+
+from . import theory, score_tools, audio_tools
+
+for _tool_name in ("transpose", "identify_chord", "build_chord", "scale_notes",
+                   "interval_between", "roman_to_chords", "check_voice_leading"):
+    globals()[_tool_name] = mcp.tool()(getattr(theory, _tool_name))
+for _tool_name in ("build_score", "check_ranges", "orchestrate"):
+    globals()[_tool_name] = mcp.tool()(getattr(score_tools, _tool_name))
+for _tool_name in ("render_audio", "audio_to_midi", "analyze_audio"):
+    globals()[_tool_name] = mcp.tool()(getattr(audio_tools, _tool_name))
 
 def main(argv=None):
     """`music21-mcp` runs the server; `music21-mcp setup` connects it to Claude Desktop / Claude Code."""

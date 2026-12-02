@@ -64,12 +64,12 @@ def test_corpus_rejects_paths(work):
 
 
 def test_render_notes_to_svg(music_root):
-    r = call(S.render_notation, "c.svg", notes=["C4", "E4", "G4", "C5"])
+    r = call(S.render_notation, "c.svg", notes=["C4", "E4", "G4", "C5"], inline=False)
     assert r["pages"] == 1 and (music_root / "c.svg").read_text().startswith("<svg")
 
 
 def test_render_corpus_measures(music_root):
-    r = call(S.render_notation, "bach.svg", corpus_work="bach/bwv66.6", measures="1-4", include_svg=True)
+    r = call(S.render_notation, "bach.svg", corpus_work="bach/bwv66.6", measures="1-4", include_svg=True, inline=False)
     assert r["svg"].startswith("<svg") and r["svg_bytes"] > 1000
 
 
@@ -81,3 +81,11 @@ def test_render_needs_exactly_one_source():
 def test_render_output_must_be_svg_inside_root():
     assert "error" in call(S.render_notation, "x.mid", notes=["C4"])
     assert "error" in call(S.render_notation, "/tmp/evil.svg", notes=["C4"])
+
+
+def test_render_inline_returns_png(music_root):
+    pytest.importorskip("resvg_py")
+    r = call(S.render_notation, "inline.svg", corpus_work="bach/bwv66.6", measures="1-2")
+    info, image = r[0], r[1]
+    assert info["pages"] >= 1
+    assert image.to_image_content().mime_type == "image/png"

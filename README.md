@@ -15,16 +15,16 @@ Runs on **Linux, macOS, and Windows**.
 
 | Tool | What it does |
 |---|---|
-| `detect_key` | Determine the most likely key of a note sequence, with confidence and alternatives |
-| `analyze_chord_progression` | Convert chord symbols to Roman numerals in a key, detect cadences |
-| `generate_cadence` | Produce the chord pitches of authentic, plagal, deceptive, or half cadences |
-| `harmonize_melody` | Suggest SATB-style chord harmonizations for a melody |
-| `generate_counterpoint` | First-species counterpoint against a cantus firmus, Fux rules |
-| `analyze_score_file` | Parse a MIDI or MusicXML file and extract key, tempo, time signature, parts |
-| `score_to_midi` | Render a note sequence to a playable MIDI file |
-| `search_corpus` | Search music21's built-in score library (Bach chorales, Palestrina, Beethoven, Mozart, folk songs) |
-| `analyze_corpus_work` | Load a built-in score and analyze key, meter, tempo, parts and length |
-| `render_notation` | Engrave notes, a file, or a built-in score as SVG sheet music (verovio), optionally a measure range |
+| `detect_key`, `analyze_chord_progression`, `generate_cadence` | Key, harmony, and cadence analysis |
+| `harmonize_melody`, `generate_counterpoint` | Basic harmonization and first-species counterpoint |
+| `transpose`, `interval_between`, `scale_notes` | Note and scale transformations |
+| `identify_chord`, `build_chord`, `roman_to_chords` | Chord spelling and Roman numerals |
+| `check_voice_leading` | Parallel/hidden fifths, octaves, crossing, and spacing |
+| `build_score`, `check_ranges`, `orchestrate` | Multi-instrument scores and playable ranges |
+| `analyze_score_file`, `score_to_midi`, `export_notes` | Local MIDI, MusicXML, and ABC files |
+| `search_corpus`, `analyze_corpus_work` | Built-in music21 scores |
+| `render_notation` | SVG sheet music and inline PNG preview |
+| `render_audio`, `audio_to_midi`, `analyze_audio` | Optional SoundFont rendering, transcription, and audio analysis |
 
 ## Install (one line)
 
@@ -45,8 +45,9 @@ Quit and reopen Claude Desktop afterwards and the music tools appear.
 ### Already have uv or pip?
 
 ```bash
-uv tool install git+https://github.com/SimonsonM/music21-mcp   # or: pip install git+https://github.com/SimonsonM/music21-mcp
-music21-mcp setup
+uvx music21-mcp  # run without installing
+# or: pip install music21-mcp
+# music21-mcp setup
 ```
 
 `music21-mcp setup --print` shows the config snippet instead of writing it; `--music-folder PATH` picks the folder the file tools use.
@@ -57,10 +58,10 @@ If you'd rather edit the config yourself, add this to `claude_desktop_config.jso
 (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`):
 
 ```json
-{ "mcpServers": { "music21": { "command": "music21-mcp" } } }
+{ "mcpServers": { "music21": { "command": "uvx", "args": ["music21-mcp"] } } }
 ```
 
-Claude Code: `claude mcp add music21 -- music21-mcp`
+Claude Code: `claude mcp add music21 -- uvx music21-mcp`
 
 ## Example prompts
 
@@ -77,10 +78,16 @@ uv venv && uv pip install -e ".[dev]" && uv run pytest
 
 ## File access
 
-`analyze_score_file`, `score_to_midi` and `render_notation` only read and write inside one folder,
+File, score, notation, and audio tools only read and write inside one folder,
 so an assistant can't be talked into touching anything else on your machine.
 It defaults to `~/Music/music21-mcp` (created on first use); relative paths resolve there.
 Set `MUSIC21_MCP_ROOT` to use a different folder.
+
+### Audio (optional)
+
+`uv tool install "music21-mcp[audio] @ git+https://github.com/SimonsonM/music21-mcp"` adds playback (`render_audio`) and tempo/key analysis of recordings (`analyze_audio`). Playback needs the FluidSynth library (macOS: `brew install fluid-synth`; Ubuntu/Debian: the `libfluidsynth3` package; Windows: the FluidSynth release zip).
+
+`audio_to_midi` (turning a recording into notes) uses Spotify's basic-pitch, which currently installs only on Python 3.10 or macOS: add the `transcribe` extra there. The first audio render downloads the free [GeneralUser GS SoundFont](https://github.com/mrbumpy409/GeneralUser-GS) into that folder.
 
 
 ## Example output
@@ -99,9 +106,6 @@ analyze_chord_progression(["C","Am","F","G"], "C major")
 
 MIT. music21 itself is BSD-licensed by MIT.
 
-## Author
+## Credit
 
-[SimonsonM](https://github.com/SimonsonM) — built as part of
-a larger agentic infrastructure stack exploring what happens when you
-give an LLM real access to domain-specific tools instead of asking it
-to fake domain expertise from pretraining.
+SimonsonM.

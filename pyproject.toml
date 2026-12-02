@@ -10,12 +10,15 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "SimonsonM", email = "51806894+SimonsonM@users.noreply.github.com" }]
+authors = [{ name = "SimonsonM" }]
 keywords = ["mcp", "music21", "music theory", "claude", "model context protocol"]
-dependencies = ["music21>=9.0", "fastmcp>=3.0", "verovio>=4.0"]
+dependencies = ["music21>=9.0", "fastmcp>=3.0", "verovio>=4.0", "resvg_py>=0.5"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+audio = ["pyfluidsynth>=1.3", "mido>=1.3", "librosa>=0.10"]
+# basic-pitch pins an old TensorFlow: installs on Python 3.10 (and macOS), not 3.11+/Linux or Windows
+transcribe = ["basic-pitch>=0.4; python_version < \"3.11\" or sys_platform == \"darwin\""]
 
 [project.scripts]
 music21-mcp = "music21_mcp.server:main"

@@ -37,4 +37,7 @@ def test_server_lists_tools_over_mcp():
             return {t.name for t in await client.list_tools()}
 
     tools = asyncio.run(names())
-    assert {"detect_key", "search_corpus", "render_notation", "score_to_midi"} <= tools
+    assert {"detect_key", "search_corpus", "render_notation", "score_to_midi",
+            "transpose", "identify_chord", "build_chord", "scale_notes", "interval_between",
+            "roman_to_chords", "check_voice_leading", "export_notes", "build_score",
+            "check_ranges", "orchestrate", "render_audio", "audio_to_midi", "analyze_audio"} <= tools

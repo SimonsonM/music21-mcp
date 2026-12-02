@@ -1,3 +1,4 @@
 music21>=9.0
 fastmcp>=3.0
 verovio>=4.0
+resvg_py>=0.5
